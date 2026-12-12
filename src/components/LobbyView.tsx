@@ -6,7 +6,7 @@ import { updateRoomConfig, validateStartMatch, startMatch } from "@/lib/gameEngi
 import { mutateRoom } from "@/lib/roomStore";
 import { parseCustomListText } from "@/lib/curatedPacks";
 
-interface LobbyViewProps {
+export interface LobbyViewProps {
   room: RoomDocument;
   currentPlayerId: string;
   onRoomMutated: (next: RoomDocument) => void;
@@ -25,7 +25,6 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
   const [sourceLabel, setSourceLabel] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pasteText, setPasteText] = useState("");
 
@@ -75,7 +74,8 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
       });
       const data = await res.json();
       if (!Array.isArray(data.items) || data.items.length === 0) throw new Error("No items generated");
-      const next = await mutateRoom(room.code, (r) => ({ ...r, pool: data.items, updatedAt: Date.now() }));
+      const shuffled = [...data.items].sort(() => Math.random() - 0.5);
+      const next = await mutateRoom(room.code, (r) => ({ ...r, pool: shuffled, updatedAt: Date.now() }));
       onRoomMutated(next);
       setSourceLabel(data.source === "gemini" ? "Gemini AI" : "Curated Pack");
     } catch (e) {
@@ -85,12 +85,21 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
     }
   };
 
+  const handleShufflePool = async () => {
+    if (!isHost || room.pool.length < 2) return;
+    const shuffled = [...room.pool].sort(() => Math.random() - 0.5);
+    const next = await mutateRoom(room.code, (r) => ({ ...r, pool: shuffled, updatedAt: Date.now() }));
+    onRoomMutated(next);
+  };
+
   const handleApplyPaste = async () => {
     const items = parseCustomListText(pasteText, room.config.mode);
     if (items.length === 0) return;
-    const next = await mutateRoom(room.code, (r) => ({ ...r, pool: items, updatedAt: Date.now() }));
+    const shuffled = [...items].sort(() => Math.random() - 0.5);
+    const next = await mutateRoom(room.code, (r) => ({ ...r, pool: shuffled, updatedAt: Date.now() }));
     onRoomMutated(next);
-    setSourceLabel("Custom Paste");
+    setSourceLabel("Custom List");
+    setPasteText("");
     setShowPasteModal(false);
   };
 
@@ -105,13 +114,18 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
 
   return (
     <div className="max-w-2xl mx-auto px-4 pt-4 pb-36 space-y-5">
+      {/* Room Invite & Connected Players */}
       <section className="liquid-panel p-5 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs uppercase tracking-wider opacity-70">Room Code</p>
             <p className="text-2xl font-mono font-extrabold tracking-widest">{room.code}</p>
           </div>
-          <button type="button" onClick={handleCopyInvite} className="liquid-pill spring-tap px-4 py-2 text-sm font-semibold">
+          <button
+            type="button"
+            onClick={handleCopyInvite}
+            className="liquid-pill spring-tap px-4 py-2 text-sm font-semibold"
+          >
             {copied ? "Invite Link Copied!" : "Copy Invite Link"}
           </button>
         </div>
@@ -121,18 +135,23 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
             <span key={p.id} className="liquid-pill px-3.5 py-1.5 text-sm font-medium flex items-center gap-2">
               <span>{p.avatar}</span>
               <span>{p.name}</span>
-              {p.isHost && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-primary)] text-white">HOST</span>}
+              {p.isHost && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-primary)] text-white">
+                  HOST
+                </span>
+              )}
             </span>
           ))}
         </div>
 
         <div className="liquid-pill px-4 py-2.5 text-xs font-medium">
           {count < 2
-            ? `Waiting for friends to join... (${count} connected — need at least 2 real players to start)`
-            : `${count} real players connected — ready to play!`}
+            ? `Waiting for friends to join... (${count} connected — need at least 2 players)`
+            : `${count} players connected — ready to play!`}
         </div>
       </section>
 
+      {/* Game Mode Selector */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         {MODES.map((m) => {
           const active = room.config.mode === m.id;
@@ -142,7 +161,9 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
               type="button"
               disabled={!isHost}
               onClick={() => isHost && patchConfig({ mode: m.id })}
-              className={`liquid-card ${m.tint} p-4 text-left spring-tap space-y-1.5 ${active ? "ring-2 ring-[var(--accent-primary)]" : "opacity-85"}`}
+              className={`liquid-card ${m.tint} p-4 text-left spring-tap space-y-1.5 ${
+                active ? "ring-2 ring-[var(--accent-primary)]" : "opacity-85"
+              }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-bold text-base">{m.title}</h3>
@@ -154,146 +175,201 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
         })}
       </section>
 
-      <section className="liquid-panel p-5 space-y-4">
-        <h2 className="font-bold text-lg">{isHost ? "Match Rules & Category" : "Active Room Rules"}</h2>
+      {/* Host Configuration (Blind Deck — Names Hidden Until Live Auction) */}
+      {isHost ? (
+        <section className="liquid-panel p-5 space-y-4">
+          <h3 className="text-lg font-bold">Host Setup</h3>
 
-        <div className="space-y-2">
-          <label className="text-xs font-semibold opacity-80 block">Category or Theme Prompt</label>
-          <input
-            type="text"
-            disabled={!isHost}
-            value={room.config.categoryPrompt}
-            onChange={(e) => patchConfig({ categoryPrompt: e.target.value })}
-            placeholder="e.g., 2010s Tamil Heroes, IPL Legends, Street Food..."
-            className="liquid-input w-full px-4 py-3 text-sm"
-          />
-          {isHost && (
-            <div className="flex gap-2 overflow-x-auto pb-1">
+          <div className="space-y-2">
+            <label className="text-xs font-semibold opacity-80 block">Category / Theme</label>
+            <input
+              type="text"
+              value={room.config.categoryPrompt}
+              onChange={(e) => patchConfig({ categoryPrompt: e.target.value })}
+              placeholder="e.g., Tamil Cinema Legends, IPL Superstars, Street Food..."
+              className="liquid-input w-full px-4 py-3 text-sm"
+            />
+            <div className="flex flex-wrap gap-1.5 pt-1">
               {QUICK_TOPICS.map((t) => (
-                <button key={t} type="button" onClick={() => patchConfig({ categoryPrompt: t })} className="liquid-pill spring-tap px-3 py-1.5 text-xs whitespace-nowrap">
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => patchConfig({ categoryPrompt: t })}
+                  className="liquid-pill spring-tap px-3 py-1.5 text-xs whitespace-nowrap"
+                >
                   {t}
                 </button>
               ))}
             </div>
-          )}
-        </div>
-
-        {room.config.mode === "custom_auction" && (
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="text-xs opacity-80 block mb-1">Total Pool (L)</label>
-              <input type="number" min={1} disabled={!isHost} value={room.config.totalPoolSize} onChange={(e) => patchConfig({ totalPoolSize: Math.max(1, Number(e.target.value) || 1) })} className="liquid-input w-full px-3 py-2.5 text-sm" />
-            </div>
-            <div>
-              <label className="text-xs opacity-80 block mb-1">Items / Player (K)</label>
-              <input type="number" min={1} disabled={!isHost} value={room.config.itemsPerPlayer} onChange={(e) => patchConfig({ itemsPerPlayer: Math.max(1, Number(e.target.value) || 1) })} className="liquid-input w-full px-3 py-2.5 text-sm" />
-            </div>
-            <div>
-              <label className="text-xs opacity-80 block mb-1">Starting Budget</label>
-              <input type="number" min={1} disabled={!isHost} value={room.config.startingBudget} onChange={(e) => patchConfig({ startingBudget: Math.max(1, Number(e.target.value) || 1) })} className="liquid-input w-full px-3 py-2.5 text-sm" />
-            </div>
           </div>
-        )}
 
-        {room.config.mode === "movie_crew" && (
-          <div className="space-y-3">
-            <div>
-              <label className="text-xs opacity-80 block mb-1">Starting Budget</label>
-              <input type="number" min={1} disabled={!isHost} value={room.config.startingBudget} onChange={(e) => patchConfig({ startingBudget: Math.max(1, Number(e.target.value) || 1) })} className="liquid-input w-full px-3 py-2.5 text-sm" />
-            </div>
-            <p className="liquid-pill px-3.5 py-2 text-xs">
-              Auto-generates {Math.max(2, count) + 1} candidates per role across 6 roles ({6 * (Math.max(2, count) + 1)} total).
-            </p>
-          </div>
-        )}
-
-        {room.config.mode === "keep_or_cut" && (
-          <div className="space-y-3">
-            <div>
-              <label className="text-xs opacity-80 block mb-1">Total Blind Cards (Even Count M)</label>
-              <input type="number" min={2} disabled={!isHost} value={room.config.keepOrCutTotal} onChange={(e) => patchConfig({ keepOrCutTotal: Math.max(2, Number(e.target.value) || 2) })} className="liquid-input w-full px-3 py-2.5 text-sm" />
-            </div>
-            <p className="liquid-pill px-3.5 py-2 text-xs">
-              Each player gets {effectiveM / 2} Keeps &amp; {effectiveM / 2} Cuts — zero budgets, no take-backs.
-            </p>
-          </div>
-        )}
-
-        {isHost && room.config.mode !== "keep_or_cut" && (
-          <div>
-            <button type="button" onClick={() => setShowAdvanced((v) => !v)} className="text-xs font-semibold opacity-80 underline">
-              {showAdvanced ? "Hide Advanced Auction Settings" : "Show Advanced Auction Settings"}
-            </button>
-            {showAdvanced && (
-              <div className="grid grid-cols-3 gap-3 mt-3">
-                <div>
-                  <label className="text-xs opacity-80 block mb-1">Min Increment</label>
-                  <input type="number" min={1} value={room.config.minBidIncrement} onChange={(e) => patchConfig({ minBidIncrement: Math.max(1, Number(e.target.value) || 1) })} className="liquid-input w-full px-3 py-2 text-sm" />
-                </div>
-                <div>
-                  <label className="text-xs opacity-80 block mb-1">Base Price</label>
-                  <input type="number" min={1} value={room.config.minBasePrice} onChange={(e) => patchConfig({ minBasePrice: Math.max(1, Number(e.target.value) || 1) })} className="liquid-input w-full px-3 py-2 text-sm" />
-                </div>
-                <div>
-                  <label className="text-xs opacity-80 block mb-1">Timer (sec)</label>
-                  <input type="number" min={5} value={room.config.turnTimerSeconds} onChange={(e) => patchConfig({ turnTimerSeconds: Math.max(5, Number(e.target.value) || 5) })} className="liquid-input w-full px-3 py-2 text-sm" />
-                </div>
+          {room.config.mode === "custom_auction" && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div>
+                <label className="text-[11px] opacity-80 block mb-1">Pool Size</label>
+                <input
+                  type="number"
+                  className="liquid-input w-full px-3 py-2 text-sm"
+                  min={2}
+                  value={room.config.totalPoolSize}
+                  onChange={(e) => patchConfig({ totalPoolSize: Math.max(2, Number(e.target.value) || 2) })}
+                />
               </div>
-            )}
-          </div>
-        )}
-
-        {isHost && (
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button type="button" disabled={isGenerating} onClick={handleGenerateList} className="spring-tap px-5 py-3 rounded-2xl font-bold text-sm bg-[var(--accent-primary)] text-white">
-              {isGenerating ? "Generating..." : "Generate Game List"}
-            </button>
-            <button type="button" onClick={() => setShowPasteModal(true)} className="liquid-pill spring-tap px-4 py-3 text-sm font-semibold">
-              Paste / Inspect ({room.pool.length})
-            </button>
-            {sourceLabel && <span className="liquid-pill px-3 py-1.5 text-xs">Loaded via {sourceLabel}</span>}
-          </div>
-        )}
-
-        {errorMsg && <p className="text-xs font-semibold text-[#FF453A]">{errorMsg}</p>}
-      </section>
-
-      {showPasteModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 backdrop-blur-md bg-black/40">
-          <div className="liquid-panel w-full max-w-lg p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">Custom List ({room.pool.length} loaded)</h3>
-              <button type="button" onClick={() => setShowPasteModal(false)} className="liquid-pill px-3 py-1 text-xs">Close</button>
+              <div>
+                <label className="text-[11px] opacity-80 block mb-1">Slots / Player</label>
+                <input
+                  type="number"
+                  className="liquid-input w-full px-3 py-2 text-sm"
+                  min={1}
+                  value={room.config.itemsPerPlayer}
+                  onChange={(e) => patchConfig({ itemsPerPlayer: Math.max(1, Number(e.target.value) || 1) })}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] opacity-80 block mb-1">Budget (pts)</label>
+                <input
+                  type="number"
+                  className="liquid-input w-full px-3 py-2 text-sm"
+                  min={100}
+                  step={100}
+                  value={room.config.startingBudget}
+                  onChange={(e) => patchConfig({ startingBudget: Math.max(100, Number(e.target.value) || 1000) })}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] opacity-80 block mb-1">Base Bid</label>
+                <input
+                  type="number"
+                  className="liquid-input w-full px-3 py-2 text-sm"
+                  min={10}
+                  step={10}
+                  value={room.config.minBasePrice}
+                  onChange={(e) => patchConfig({ minBasePrice: Math.max(10, Number(e.target.value) || 50) })}
+                />
+              </div>
             </div>
+          )}
+
+          {room.config.mode === "keep_or_cut" && (
+            <div>
+              <label className="text-xs opacity-80 block mb-1">Total Cards in Deck (Even Number)</label>
+              <input
+                type="number"
+                className="liquid-input w-32 px-3 py-2 text-sm"
+                min={2}
+                step={2}
+                value={effectiveM}
+                onChange={(e) => patchConfig({ keepOrCutTotal: Math.max(2, Number(e.target.value) || 8) })}
+              />
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={handleGenerateList}
+              className="spring-tap px-5 py-3 rounded-2xl font-bold text-sm bg-[var(--accent-primary)] text-white disabled:opacity-50"
+            >
+              {isGenerating ? "Generating..." : "Generate Mystery Deck"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPasteText("");
+                setShowPasteModal(true);
+              }}
+              className="liquid-pill spring-tap px-4 py-3 text-sm font-semibold"
+            >
+              Paste Custom List
+            </button>
+            {room.pool.length > 1 && (
+              <button
+                type="button"
+                onClick={handleShufflePool}
+                className="liquid-pill spring-tap px-3.5 py-3 text-xs font-semibold"
+              >
+                Shuffle Deck
+              </button>
+            )}
+            {sourceLabel && <span className="liquid-pill px-3 py-1.5 text-xs">{sourceLabel}</span>}
+          </div>
+
+          {room.pool.length > 0 && (
+            <div className="liquid-panel p-4 text-center space-y-1 border border-white/10">
+              <p className="text-sm font-bold">
+                🔒 {room.pool.length} Mystery Cards Sealed & Shuffled
+              </p>
+              <p className="text-xs opacity-75">
+                All names stay hidden from everyone (including the Host) until each card drops into the live auction!
+              </p>
+            </div>
+          )}
+
+          {errorMsg && <p className="text-xs font-semibold text-[#FF453A]">{errorMsg}</p>}
+        </section>
+      ) : (
+        <section className="liquid-panel p-5 space-y-2 text-center">
+          <p className="text-sm font-bold">
+            {room.pool.length > 0
+              ? `🔒 ${room.pool.length} Mystery Cards Sealed & Ready`
+              : "⏳ Host is preparing the mystery deck..."}
+          </p>
+          <p className="text-xs opacity-75">
+            Each card will be revealed live to all players one by one during the match.
+          </p>
+        </section>
+      )}
+
+      {/* Custom Paste Modal */}
+      {showPasteModal && isHost && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="liquid-card w-full max-w-md p-5 space-y-3">
+            <h3 className="text-base font-bold">Paste Custom List</h3>
+            <p className="text-xs opacity-75">Enter one name per line. It will be shuffled and sealed immediately.</p>
             <textarea
-              rows={5}
+              rows={7}
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
-              placeholder={"Paste 1 item per line:\nVijay | Thalapathy | Mass Hero\nAjith Kumar | AK | Racing Icon"}
-              className="liquid-input w-full p-3 text-sm"
+              placeholder={"Rajinikanth - Superstar\nKamal Haasan - Ulaganayagan\nVijay - Thalapathy"}
+              className="liquid-input w-full p-3 text-xs font-mono"
             />
-            <button type="button" onClick={handleApplyPaste} className="spring-tap w-full py-3 rounded-2xl font-bold text-sm bg-[var(--accent-primary)] text-white">
-              Use Pasted Items
-            </button>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPasteModal(false)}
+                className="liquid-pill px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyPaste}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-[var(--accent-primary)] text-white"
+              >
+                Seal & Shuffle List
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      <div className="fixed bottom-3 inset-x-4 max-w-2xl mx-auto z-30">
-        <div className="liquid-dock pb-safe-dock px-4 py-3 flex items-center justify-between gap-3">
+      {/* Bottom Floating Start Dock */}
+      <section className="liquid-dock pb-safe-dock fixed bottom-3 inset-x-4 max-w-2xl mx-auto z-30">
+        <div className="flex items-center justify-between gap-3">
           <span className="text-xs font-medium opacity-85 truncate">
-            {check.valid ? `${room.pool.length} items ready` : check.reason}
+            {check.valid ? `${room.pool.length} mystery cards sealed` : check.reason}
           </span>
           <button
             type="button"
             disabled={!isHost || !check.valid}
             onClick={handleStart}
-            className="spring-tap px-5 py-2.5 rounded-full font-bold text-sm bg-[var(--accent-primary)] text-white disabled:opacity-40 shrink-0"
+            className="spring-tap px-5 py-2.5 rounded-full font-bold text-sm bg-[var(--accent-primary)] text-white disabled:opacity-40"
           >
             {isHost ? "Start Match" : "Waiting for Host"}
           </button>
         </div>
-      </div>
+      </section>
     </div>
   );
 }

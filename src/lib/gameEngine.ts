@@ -99,6 +99,10 @@ export function updateRoomConfig(room: RoomDocument, patch: Partial<RoomConfig>)
   if (nextConfig.keepOrCutTotal % 2 !== 0) {
     nextConfig.keepOrCutTotal += 1;
   }
+  const minSafeBudget = Math.max(100, nextConfig.minBasePrice * Math.max(1, nextConfig.itemsPerPlayer));
+  if (!nextConfig.startingBudget || nextConfig.startingBudget < minSafeBudget) {
+    nextConfig.startingBudget = Math.max(1000, minSafeBudget);
+  }
   const players: Record<string, PlayerState> = {};
   for (const [id, p] of Object.entries(room.players)) {
     players[id] = { ...p, budget: nextConfig.startingBudget };
@@ -133,12 +137,18 @@ export function startMatch(room: RoomDocument): RoomDocument {
   const check = validateStartMatch(room);
   if (!check.valid) throw new Error(check.reason || "Cannot start match.");
 
+  const minSafeBudget = Math.max(100, room.config.minBasePrice * Math.max(1, room.config.itemsPerPlayer));
+  const safeStartingBudget =
+    !room.config.startingBudget || room.config.startingBudget < minSafeBudget
+      ? Math.max(1000, minSafeBudget)
+      : room.config.startingBudget;
+
   const half = Math.floor(room.pool.length / 2);
   const players: Record<string, PlayerState> = {};
   for (const [id, p] of Object.entries(room.players)) {
     players[id] = {
       ...p,
-      budget: room.config.startingBudget,
+      budget: safeStartingBudget,
       purchasedItems: [],
       keepsRemaining: half,
       cutsRemaining: half,
@@ -157,6 +167,7 @@ export function startMatch(room: RoomDocument): RoomDocument {
 
   return {
     ...room,
+    config: { ...room.config, startingBudget: safeStartingBudget },
     phase: "playing",
     players,
     pool,
