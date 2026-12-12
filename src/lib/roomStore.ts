@@ -1,4 +1,4 @@
-import { initializeApp, getApps, } from "firebase/app";
+import { initializeApp, getApps } from "firebase/app";
 import {
   getFirestore,
   doc,
@@ -20,32 +20,42 @@ export function isCloudSyncEnabled(): boolean {
 
 /* -- Lazy DB Initializer -- */
 
-let db: ReturnType<typeof getFirestore> | null = null;
-
 function getDb() {
   if (!isCloudSyncEnabled()) return null;
-  if (!getApps().length) initializeApp({
-    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-    authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-    projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  });
+  if (!getApps().length) {
+    initializeApp({
+      apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+      authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+      projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+      storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+      messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+      appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+    });
+  }
   return getFirestore();
+}
+
+function sanitizeForFirestore<T>(data: T): T {
+  return JSON.parse(
+    JSON.stringify(data, (_key, value) => (value === undefined ? null : value))
+  );
 }
 
 /* -- 2. Core Sync Functions -- */
 
 export async function saveRoom(room: RoomDocument): Promise<void> {
+  const cleanRoom = sanitizeForFirestore(room);
   const db = getDb();
   if (db) {
-    await setDoc(doc(db, "rooms", room.code), room);
+    await setDoc(doc(db, "rooms", cleanRoom.code), cleanRoom);
   }
   if (typeof window !== "undefined") {
     localStorage.setItem(
-      "bidbox_room_" + room.code,
-      JSON.stringify(room)
+      "bidbox_room_" + cleanRoom.code,
+      JSON.stringify(cleanRoom)
     );
     const channel = new BroadcastChannel("bidbox_rooms");
-    channel.postMessage({ type: "ROOM_UPDATED", code: room.code, room });
+    channel.postMessage({ type: "ROOM_UPDATED", code: cleanRoom.code, room: cleanRoom });
     channel.close();
   }
 }
@@ -78,17 +88,19 @@ export function subscribeToRoom(
   }
   const channel = new BroadcastChannel("bidbox_rooms");
   const handleMessage = (event: MessageEvent) => {
-    if (event.data.type === "ROOM_UPDATED" && event.data.code === code) {
+    if (event.data.type === "ROOM_UPDATED" && event.data.code === upper) {
       onUpdate(event.data.room as RoomDocument);
     }
   };
-  window.addEventListener("storage", (event) => {
-    if (event.key === "bidbox_room_" + upper) {
-      onUpdate(JSON.parse(event.newValue as string) as RoomDocument);
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === "bidbox_room_" + upper && event.newValue) {
+      onUpdate(JSON.parse(event.newValue) as RoomDocument);
     }
-  });
+  };
+  window.addEventListener("storage", handleStorage);
   channel.addEventListener("message", handleMessage);
   return () => {
+    window.removeEventListener("storage", handleStorage);
     channel.close();
   };
 }

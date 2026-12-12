@@ -14,10 +14,14 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0a84ff",
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#0b0d13" },
+    { media: "(prefers-color-scheme: light)", color: "#f5f5f7" },
+  ],
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({
