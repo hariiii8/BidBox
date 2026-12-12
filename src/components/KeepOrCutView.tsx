@@ -51,12 +51,11 @@ export function KeepOrCutView({ room, currentPlayerId, onRoomMutated }: KeepOrCu
     }
   };
 
-  const myKeptItems = Object.entries(me.decisions)
-    .filter(([_, d]) => d.choice === "keep")
-    .map(([id]) => room.pool.find((item) => item.id === id))
-    .filter(Boolean);
-
   const totalCards = room.pool.length;
+  const halfQuota = Math.floor(totalCards / 2);
+
+  const myKeptItems = room.pool.filter((item) => me.decisions[item.id]?.choice === "keep");
+  const myCutItems = room.pool.filter((item) => me.decisions[item.id]?.choice === "cut");
 
   return (
     <div className="max-w-2xl mx-auto px-4 pt-4 pb-48 space-y-5 overflow-x-hidden">
@@ -82,18 +81,16 @@ export function KeepOrCutView({ room, currentPlayerId, onRoomMutated }: KeepOrCu
       </div>
 
       {/* 3D Stack of Cards */}
-      <div className="relative h-[320px] sm:h-[340px] flex items-center justify-center pt-2">
-        {/* Layered background cards */}
+      <div className="relative h-[290px] sm:h-[310px] flex items-center justify-center pt-2">
         {nextItem && (
-          <div className="absolute top-4 w-[92%] h-[280px] sm:h-[300px] liquid-card opacity-30 scale-[0.95] translate-y-3 pointer-events-none blur-[0.5px]" />
+          <div className="absolute top-4 w-[92%] h-[250px] sm:h-[270px] liquid-card opacity-30 scale-[0.95] translate-y-3 pointer-events-none blur-[0.5px]" />
         )}
         {room.pool.length > room.currentItemIndex + 2 && (
-          <div className="absolute top-6 w-[86%] h-[280px] sm:h-[300px] liquid-card opacity-15 scale-[0.90] translate-y-6 pointer-events-none blur-[1px]" />
+          <div className="absolute top-6 w-[86%] h-[250px] sm:h-[270px] liquid-card opacity-15 scale-[0.90] translate-y-6 pointer-events-none blur-[1px]" />
         )}
 
-        {/* Top active card */}
         <div
-          className={`absolute top-0 w-full h-[300px] sm:h-[320px] liquid-card liquid-tint-keepcut p-5 sm:p-6 flex flex-col justify-between transition-all duration-300 ease-out ${
+          className={`absolute top-0 w-full h-[270px] sm:h-[290px] liquid-card liquid-tint-keepcut p-5 sm:p-6 flex flex-col justify-between transition-all duration-300 ease-out ${
             slideChoice === "keep"
               ? "translate-x-[120%] rotate-12 opacity-0 pointer-events-none"
               : slideChoice === "cut"
@@ -110,11 +107,13 @@ export function KeepOrCutView({ room, currentPlayerId, onRoomMutated }: KeepOrCu
             </span>
           </div>
 
-          <div className="space-y-1.5 py-4">
+          <div className="space-y-1.5 py-3">
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight line-clamp-2">{currentItem.title}</h1>
             <p className="text-sm sm:text-base opacity-85 font-medium line-clamp-1">{currentItem.subtitle}</p>
             {currentItem.contextTag && (
-              <span className="inline-block liquid-pill px-2.5 py-0.5 text-[11px] mt-1 font-semibold">{currentItem.contextTag}</span>
+              <span className="inline-block liquid-pill px-2.5 py-0.5 text-[11px] mt-1 font-semibold">
+                {currentItem.contextTag}
+              </span>
             )}
           </div>
 
@@ -127,11 +126,11 @@ export function KeepOrCutView({ room, currentPlayerId, onRoomMutated }: KeepOrCu
                 </span>
                 {myDecision.autoAssigned && " (Auto)"}
               </p>
-              <p className="text-[10px] opacity-70">Waiting for players...</p>
+              <p className="text-[10px] opacity-70">Waiting for other players...</p>
             </div>
           ) : (
             <div className="liquid-panel p-3 text-center text-xs opacity-75">
-              Decide: Keep in your Hand, or Cut from the game?
+              Tap <strong>KEEP</strong> or <strong>CUT</strong> to drop into your slots
             </div>
           )}
         </div>
@@ -139,23 +138,68 @@ export function KeepOrCutView({ room, currentPlayerId, onRoomMutated }: KeepOrCu
 
       {err && <p className="text-xs text-center font-semibold text-[#FF453A]">{err}</p>}
 
-      {/* Your Kept Hand Collection */}
-      {myKeptItems.length > 0 && (
+      {/* SIDE-BY-SIDE KEEP & CUT EMPTY SLOTS */}
+      <div className="grid grid-cols-2 gap-3">
+        {/* KEEP SLOTS */}
         <div className="space-y-2">
-          <h3 className="text-xs font-bold uppercase tracking-wider opacity-70">Your Kept Collection</h3>
-          <div className="grid grid-cols-2 gap-2">
-            {myKeptItems.map((item) => item && (
-              <div
-                key={item.id}
-                className="liquid-panel p-3 text-xs border border-[var(--accent-keep)]/30 animate-fade-in"
-              >
-                <p className="font-extrabold text-[var(--accent-keep)] line-clamp-1">{item.title}</p>
-                <p className="opacity-80 truncate">{item.subtitle}</p>
-              </div>
-            ))}
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--accent-keep)]">
+            Keep Slots ({myKeptItems.length}/{halfQuota})
+          </h3>
+          <div className="space-y-2">
+            {Array.from({ length: halfQuota }).map((_, idx) => {
+              const filled = myKeptItems[idx];
+              return filled ? (
+                <div
+                  key={filled.id}
+                  className="liquid-panel p-2.5 text-xs border border-[var(--accent-keep)]/40"
+                >
+                  <p className="font-extrabold text-[var(--accent-keep)] line-clamp-1">
+                    {idx + 1}. {filled.title}
+                  </p>
+                  <p className="opacity-75 truncate text-[11px]">{filled.subtitle}</p>
+                </div>
+              ) : (
+                <div
+                  key={`keep_empty_${idx}`}
+                  className="rounded-xl border border-dashed border-[var(--accent-keep)]/25 p-2.5 text-[11px] opacity-50"
+                >
+                  Keep Slot #{idx + 1}
+                </div>
+              );
+            })}
           </div>
         </div>
-      )}
+
+        {/* CUT SLOTS */}
+        <div className="space-y-2">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--accent-cut)]">
+            Cut Slots ({myCutItems.length}/{halfQuota})
+          </h3>
+          <div className="space-y-2">
+            {Array.from({ length: halfQuota }).map((_, idx) => {
+              const filled = myCutItems[idx];
+              return filled ? (
+                <div
+                  key={filled.id}
+                  className="liquid-panel p-2.5 text-xs border border-[var(--accent-cut)]/40 opacity-85"
+                >
+                  <p className="font-extrabold text-[var(--accent-cut)] line-clamp-1">
+                    {idx + 1}. {filled.title}
+                  </p>
+                  <p className="opacity-75 truncate text-[11px]">{filled.subtitle}</p>
+                </div>
+              ) : (
+                <div
+                  key={`cut_empty_${idx}`}
+                  className="rounded-xl border border-dashed border-[var(--accent-cut)]/25 p-2.5 text-[11px] opacity-50"
+                >
+                  Cut Slot #{idx + 1}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
 
       {/* Floating Action Dock */}
       {!isLocked && (

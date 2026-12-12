@@ -7,6 +7,7 @@ import {
   passTurn,
   resolveCurrentAuctionItem,
   getPlayerMaxAllowedBid,
+  canAnyOpponentOutbid,
 } from "@/lib/gameEngine";
 import { mutateRoom } from "@/lib/roomStore";
 
@@ -45,10 +46,10 @@ export function AuctionView({ room, currentPlayerId, onRoomMutated }: AuctionVie
 
   const hasPassed = room.passedPlayerIds.includes(currentPlayerId);
   const isLeading = room.highestBidderId === currentPlayerId;
+  const opponentCanOutbid = room.highestBidderId ? canAnyOpponentOutbid(room) : true;
   const canBid = !busy && !isRosterLocked && !hasPassed && !isLeading && maxAllowed >= minRequired;
   const canPass = !busy && !isRosterLocked && !hasPassed && !isLeading;
 
-  // Trigger smooth card slide-out when item resolves / index advances
   useEffect(() => {
     if (room.currentItemIndex !== prevIndex) {
       setSlideOut(true);
@@ -65,16 +66,19 @@ export function AuctionView({ room, currentPlayerId, onRoomMutated }: AuctionVie
     const tick = () => {
       const rem = Math.max(0, Math.ceil((room.turnDeadline! - Date.now()) / 1000));
       setSecondsLeft(rem);
-      if (rem === 0 && me?.isHost) {
-        mutateRoom(room.code, (r) => resolveCurrentAuctionItem(r))
+      if (rem === 0) {
+        mutateRoom(room.code, (r) => {
+          if (r.currentItemIndex !== room.currentItemIndex || r.phase !== "playing") return r;
+          return resolveCurrentAuctionItem(r);
+        })
           .then(onRoomMutated)
           .catch(() => {});
       }
     };
     tick();
-    const id = setInterval(tick, 500);
+    const id = setInterval(tick, 400);
     return () => clearInterval(id);
-  }, [room.turnDeadline, room.currentItemIndex, room.highestBidderId, room.code, me?.isHost, onRoomMutated]);
+  }, [room.turnDeadline, room.currentItemIndex, room.highestBidderId, room.code, onRoomMutated]);
 
   const handleBid = async (amount: number) => {
     if (!canBid) return;
@@ -109,6 +113,11 @@ export function AuctionView({ room, currentPlayerId, onRoomMutated }: AuctionVie
 
   const leader = room.highestBidderId ? room.players[room.highestBidderId] : null;
   const tintClass = isMovieCrew ? "liquid-tint-crew" : "liquid-tint-auction";
+  const maxStepLimit =
+    room.highestBidderId !== null && room.config.maxBidIncrement
+      ? room.currentBid + room.config.maxBidIncrement
+      : maxAllowed;
+  const effectiveMaxBid = Math.min(maxAllowed, maxStepLimit);
 
   return (
     <div className="max-w-2xl mx-auto px-4 pt-4 pb-48 space-y-5 overflow-x-hidden">
@@ -116,7 +125,9 @@ export function AuctionView({ room, currentPlayerId, onRoomMutated }: AuctionVie
       <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
         {players.map((p) => {
           const leading = room.highestBidderId === p.id;
-          const slotLabel = isMovieCrew ? `${p.purchasedItems.length}/6` : `${p.purchasedItems.length}/${room.config.itemsPerPlayer}`;
+          const slotLabel = isMovieCrew
+            ? `${p.purchasedItems.length}/6`
+            : `${p.purchasedItems.length}/${room.config.itemsPerPlayer}`;
           return (
             <div
               key={p.id}
@@ -140,18 +151,16 @@ export function AuctionView({ room, currentPlayerId, onRoomMutated }: AuctionVie
       </div>
 
       {/* 3D Stack of Cards */}
-      <div className="relative h-[320px] sm:h-[340px] flex items-center justify-center pt-2">
-        {/* Visual Background Cards in Stack */}
+      <div className="relative h-[300px] sm:h-[320px] flex items-center justify-center pt-2">
         {nextItem && (
-          <div className="absolute top-4 w-[92%] h-[280px] sm:h-[300px] liquid-card opacity-30 scale-[0.95] translate-y-3 pointer-events-none blur-[0.5px]" />
+          <div className="absolute top-4 w-[92%] h-[260px] sm:h-[280px] liquid-card opacity-30 scale-[0.95] translate-y-3 pointer-events-none blur-[0.5px]" />
         )}
         {room.pool.length > room.currentItemIndex + 2 && (
-          <div className="absolute top-6 w-[86%] h-[280px] sm:h-[300px] liquid-card opacity-15 scale-[0.90] translate-y-6 pointer-events-none blur-[1px]" />
+          <div className="absolute top-6 w-[86%] h-[260px] sm:h-[280px] liquid-card opacity-15 scale-[0.90] translate-y-6 pointer-events-none blur-[1px]" />
         )}
 
-        {/* Current Active Bidding Card */}
         <div
-          className={`absolute top-0 w-full h-[300px] sm:h-[320px] liquid-card ${tintClass} p-5 sm:p-6 flex flex-col justify-between transition-all duration-300 ease-out ${
+          className={`absolute top-0 w-full h-[280px] sm:h-[300px] liquid-card ${tintClass} p-5 sm:p-6 flex flex-col justify-between transition-all duration-300 ease-out ${
             slideOut
               ? "translate-x-[120%] rotate-12 opacity-0 pointer-events-none scale-95"
               : "translate-x-0 rotate-0 opacity-100"
@@ -159,19 +168,27 @@ export function AuctionView({ room, currentPlayerId, onRoomMutated }: AuctionVie
         >
           <div className="flex items-center justify-between gap-2">
             <span className="liquid-pill px-3 py-1 text-xs font-bold uppercase tracking-wider backdrop-blur-md">
-              {isMovieCrew && activeRole ? `${activeRole.label}` : `Item ${room.currentItemIndex + 1} of ${room.pool.length}`}
+              {isMovieCrew && activeRole
+                ? activeRole.label
+                : `Item ${room.currentItemIndex + 1} of ${room.pool.length}`}
             </span>
-            <span className="liquid-pill-active px-3 py-1 text-xs font-mono flex items-center gap-1.5">
+            <span
+              className={`px-3 py-1 text-xs font-mono rounded-full flex items-center gap-1.5 font-bold ${
+                !opponentCanOutbid ? "bg-amber-500 text-black" : "liquid-pill-active"
+              }`}
+            >
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-              {secondsLeft}s
+              {secondsLeft}s {!opponentCanOutbid ? "· Closing" : ""}
             </span>
           </div>
 
-          <div className="space-y-1.5 py-4">
+          <div className="space-y-1.5 py-3">
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight line-clamp-2">{currentItem.title}</h1>
             <p className="text-sm sm:text-base opacity-85 font-medium line-clamp-1">{currentItem.subtitle}</p>
             {currentItem.contextTag && (
-              <span className="inline-block liquid-pill px-2.5 py-0.5 text-[11px] mt-1 font-semibold">{currentItem.contextTag}</span>
+              <span className="inline-block liquid-pill px-2.5 py-0.5 text-[11px] mt-1 font-semibold">
+                {currentItem.contextTag}
+              </span>
             )}
           </div>
 
@@ -186,7 +203,7 @@ export function AuctionView({ room, currentPlayerId, onRoomMutated }: AuctionVie
             </div>
             <div className="text-right">
               <p className="text-[10px] uppercase tracking-wider opacity-70">Leader</p>
-              <p className="text-xs font-bold truncate max-w-[120px]">
+              <p className="text-xs font-bold truncate max-w-[140px]">
                 {leader ? `${leader.avatar} ${leader.name}` : "No bids yet"}
               </p>
             </div>
@@ -194,42 +211,91 @@ export function AuctionView({ room, currentPlayerId, onRoomMutated }: AuctionVie
         </div>
       </div>
 
-      {/* Roster & Info Bar */}
+      {/* Status & Auto-Advance Notice */}
       {me && (
-        <p className="text-xs text-center font-medium opacity-80">
-          {isRosterLocked
+        <p className="text-xs text-center font-medium opacity-85">
+          {!opponentCanOutbid && leader
+            ? `⚡ No opponent can outbid ${leader.name} — advancing in ${secondsLeft}s...`
+            : isRosterLocked
             ? "Your roster is full for this round."
             : hasPassed
             ? "You passed on this item."
             : isLeading
             ? "✓ You currently hold the top bid!"
-            : `Your max allowed bid: ${maxAllowed} pts (Minimum: ${minRequired} pts)`}
+            : `Your max safe bid: ${maxAllowed} pts (Minimum: ${minRequired} pts)`}
         </p>
       )}
 
       {err && <p className="text-xs text-center font-semibold text-[#FF453A]">{err}</p>}
 
-      {/* Your Draft Collection Grid */}
-      {me && me.purchasedItems.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-xs font-bold uppercase tracking-wider opacity-70">Your Draft Collection</h3>
-          <div className="grid grid-cols-2 gap-2">
-            {me.purchasedItems.map((item) => (
-              <div
-                key={item.id}
-                className="liquid-panel p-3 text-xs border border-white/20 animate-fade-in flex flex-col justify-between gap-1"
-              >
-                <div>
-                  <p className="font-extrabold line-clamp-1">{item.title}</p>
-                  <p className="opacity-75 truncate">{item.subtitle}</p>
-                </div>
-                <div className="flex items-center justify-between mt-1 text-[10px] font-semibold text-[var(--accent-primary)]">
-                  <span>{item.subCategory ? MOVIE_SUB_CATEGORIES.find(r => r.key === item.subCategory)?.label : "Drafted"}</span>
-                  <span>{item.soldPrice} pts</span>
-                </div>
-              </div>
-            ))}
+      {/* LIVE EMPTY ROSTER SLOTS (Auto-filling as items are purchased) */}
+      {me && (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider opacity-75">
+              {isMovieCrew ? "Your 6 Movie Crew Slots" : `Your Roster Slots (${me.purchasedItems.length}/${room.config.itemsPerPlayer})`}
+            </h3>
+            <span className="text-xs font-semibold opacity-75">Budget: {me.budget} pts</span>
           </div>
+
+          {isMovieCrew ? (
+            <div className="grid grid-cols-2 gap-2.5">
+              {MOVIE_SUB_CATEGORIES.map((role) => {
+                const filled = me.purchasedItems.find((i) => i.subCategory === role.key);
+                const isCurrentCat = activeRole?.key === role.key;
+                return filled ? (
+                  <div
+                    key={role.key}
+                    className="liquid-panel p-3 text-xs border border-[var(--accent-primary)]/50 space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase text-[var(--accent-primary)]">
+                      <span>{role.shortLabel}</span>
+                      <span>{filled.soldPrice} pts</span>
+                    </div>
+                    <p className="font-extrabold line-clamp-1">{filled.title}</p>
+                    <p className="opacity-70 line-clamp-1">{filled.subtitle}</p>
+                  </div>
+                ) : (
+                  <div
+                    key={role.key}
+                    className={`rounded-2xl border border-dashed p-3 text-xs flex flex-col justify-between min-h-[72px] ${
+                      isCurrentCat ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/5" : "border-white/15 opacity-55"
+                    }`}
+                  >
+                    <span className="text-[10px] font-bold uppercase tracking-wider">{role.label}</span>
+                    <span className="text-[11px] opacity-70">{isCurrentCat ? "Drafting now..." : "Empty Slot"}</span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5">
+              {Array.from({ length: room.config.itemsPerPlayer }).map((_, slotIdx) => {
+                const filled = me.purchasedItems[slotIdx];
+                return filled ? (
+                  <div
+                    key={filled.id}
+                    className="liquid-panel p-3 text-xs border border-[var(--accent-primary)]/50 space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase text-[var(--accent-primary)]">
+                      <span>Slot #{slotIdx + 1}</span>
+                      <span>{filled.soldPrice} pts</span>
+                    </div>
+                    <p className="font-extrabold line-clamp-1">{filled.title}</p>
+                    <p className="opacity-70 line-clamp-1">{filled.subtitle}</p>
+                  </div>
+                ) : (
+                  <div
+                    key={`empty_${slotIdx}`}
+                    className="rounded-2xl border border-dashed border-white/15 p-3 text-xs flex flex-col justify-between min-h-[72px] opacity-50"
+                  >
+                    <span className="text-[10px] font-bold uppercase tracking-wider">Slot #{slotIdx + 1}</span>
+                    <span className="text-[11px]">Empty Slot</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -243,7 +309,7 @@ export function AuctionView({ room, currentPlayerId, onRoomMutated }: AuctionVie
                 <button
                   key={idx}
                   type="button"
-                  disabled={!canBid || target > maxAllowed}
+                  disabled={!canBid || target > effectiveMaxBid}
                   onClick={() => handleBid(target)}
                   className="spring-tap px-4 py-2.5 rounded-full font-bold text-xs sm:text-sm bg-[var(--accent-primary)] text-white disabled:opacity-35 shrink-0"
                 >
@@ -261,17 +327,17 @@ export function AuctionView({ room, currentPlayerId, onRoomMutated }: AuctionVie
             </button>
             <div className="flex items-center gap-1.5 ml-auto shrink-0">
               <input
-                type="number"
-                min={minRequired}
+                type="text"
+                inputMode="numeric"
                 disabled={!canBid}
                 value={customBid}
-                onChange={(e) => setCustomBid(e.target.value)}
+                onChange={(e) => setCustomBid(e.target.value.replace(/\D/g, ""))}
                 placeholder="Custom"
-                className="liquid-input w-20 px-2.5 py-2 text-xs"
+                className="liquid-input w-20 px-2.5 py-2 text-xs font-bold"
               />
               <button
                 type="button"
-                disabled={!canBid || !customBid || Number(customBid) < minRequired || Number(customBid) > maxAllowed}
+                disabled={!canBid || !customBid || Number(customBid) < minRequired || Number(customBid) > effectiveMaxBid}
                 onClick={() => handleBid(Number(customBid))}
                 className="liquid-pill-active spring-tap px-3 py-2 text-xs disabled:opacity-35"
               >

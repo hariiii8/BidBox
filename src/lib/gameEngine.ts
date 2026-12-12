@@ -7,17 +7,31 @@ import {
 } from "@/types/game";
 import { generateId, generateRoomCode, AVATAR_POOL } from "@/lib/id";
 
+export function computeRequiredPoolSize(config: RoomConfig, activePlayerCount?: number): number {
+  const n = Math.max(2, activePlayerCount ?? config.targetPlayerCount ?? 2);
+  if (config.mode === "custom_auction") {
+    const slots = Math.max(1, config.itemsPerPlayer || 5);
+    return n * slots + n;
+  }
+  if (config.mode === "movie_crew") {
+    return 6 * (n + 1);
+  }
+  const evenTotal = Math.max(2, config.keepOrCutTotal || 8);
+  return evenTotal % 2 === 0 ? evenTotal : evenTotal + 1;
+}
+
 export function createDefaultConfig(): RoomConfig {
   return {
     mode: "custom_auction",
     categoryPrompt: "Tamil Cinema Legends",
-    targetPlayerCount: 4,
-    totalPoolSize: 10,
-    itemsPerPlayer: 3,
+    targetPlayerCount: 2,
+    totalPoolSize: 12,
+    itemsPerPlayer: 5,
     startingBudget: 1000,
-    minBidIncrement: 25,
-    minBasePrice: 50,
-    turnTimerSeconds: 20,
+    minBidIncrement: 10,
+    maxBidIncrement: 200,
+    minBasePrice: 20,
+    turnTimerSeconds: 15,
     keepOrCutTotal: 8,
   };
 }
@@ -68,6 +82,10 @@ export function addPlayerToRoom(
   avatar?: string
 ): { room: RoomDocument; playerId: string } {
   if (room.phase !== "lobby") throw new Error("Match already in progress.");
+  const maxPlayers = Math.max(2, room.config.targetPlayerCount || 8);
+  if (Object.keys(room.players).length >= maxPlayers) {
+    throw new Error(`Room is full (${maxPlayers} players max).`);
+  }
   const playerId = generateId("player");
   const idx = Object.keys(room.players).length;
   const player: PlayerState = {
@@ -99,10 +117,10 @@ export function updateRoomConfig(room: RoomDocument, patch: Partial<RoomConfig>)
   if (nextConfig.keepOrCutTotal % 2 !== 0) {
     nextConfig.keepOrCutTotal += 1;
   }
-  const minSafeBudget = Math.max(100, nextConfig.minBasePrice * Math.max(1, nextConfig.itemsPerPlayer));
-  if (!nextConfig.startingBudget || nextConfig.startingBudget < minSafeBudget) {
-    nextConfig.startingBudget = Math.max(1000, minSafeBudget);
-  }
+  const connectedCount = Object.keys(room.players).length;
+  const effectiveN = Math.max(2, nextConfig.targetPlayerCount || connectedCount);
+  nextConfig.totalPoolSize = computeRequiredPoolSize(nextConfig, effectiveN);
+
   const players: Record<string, PlayerState> = {};
   for (const [id, p] of Object.entries(room.players)) {
     players[id] = { ...p, budget: nextConfig.startingBudget };
@@ -115,15 +133,20 @@ export function validateStartMatch(room: RoomDocument): { valid: boolean; reason
   if (playerCount < 2) return { valid: false, reason: "Need at least 2 real players to start." };
   if (room.pool.length === 0) return { valid: false, reason: "Generate or paste a list first." };
 
+  const required = computeRequiredPoolSize(room.config, playerCount);
   if (room.config.mode === "custom_auction") {
-    const needed = playerCount * room.config.itemsPerPlayer;
-    if (room.pool.length < needed) {
-      return { valid: false, reason: `Pool needs at least ${needed} items (${playerCount} × ${room.config.itemsPerPlayer}).` };
+    if (room.pool.length < required) {
+      return {
+        valid: false,
+        reason: `Deck needs ${required} cards (${playerCount} × ${room.config.itemsPerPlayer} + ${playerCount} extra).`,
+      };
     }
   } else if (room.config.mode === "movie_crew") {
-    const needed = 6 * (playerCount + 1);
-    if (room.pool.length < needed) {
-      return { valid: false, reason: `Movie Crew needs ${needed} items (${playerCount + 1} per role).` };
+    if (room.pool.length < required) {
+      return {
+        valid: false,
+        reason: `Movie Crew needs ${required} cards (${playerCount + 1} per category × 6).`,
+      };
     }
   } else if (room.config.mode === "keep_or_cut") {
     if (room.pool.length < 2 || room.pool.length % 2 !== 0) {
@@ -137,13 +160,17 @@ export function startMatch(room: RoomDocument): RoomDocument {
   const check = validateStartMatch(room);
   if (!check.valid) throw new Error(check.reason || "Cannot start match.");
 
-  const minSafeBudget = Math.max(100, room.config.minBasePrice * Math.max(1, room.config.itemsPerPlayer));
+  const playerCount = Object.keys(room.players).length;
+  const exactPoolCount = computeRequiredPoolSize(room.config, playerCount);
+  const slicedPool = room.pool.slice(0, exactPoolCount);
+
+  const minSafeBudget = Math.max(10, room.config.minBasePrice * Math.max(1, room.config.itemsPerPlayer));
   const safeStartingBudget =
     !room.config.startingBudget || room.config.startingBudget < minSafeBudget
       ? Math.max(1000, minSafeBudget)
       : room.config.startingBudget;
 
-  const half = Math.floor(room.pool.length / 2);
+  const half = Math.floor(slicedPool.length / 2);
   const players: Record<string, PlayerState> = {};
   for (const [id, p] of Object.entries(room.players)) {
     players[id] = {
@@ -158,7 +185,7 @@ export function startMatch(room: RoomDocument): RoomDocument {
     };
   }
 
-  const pool: PoolItem[] = room.pool.map((item) => ({
+  const pool: PoolItem[] = slicedPool.map((item) => ({
     ...item,
     status: "pending",
     soldToPlayerId: undefined,
@@ -167,7 +194,7 @@ export function startMatch(room: RoomDocument): RoomDocument {
 
   return {
     ...room,
-    config: { ...room.config, startingBudget: safeStartingBudget },
+    config: { ...room.config, startingBudget: safeStartingBudget, totalPoolSize: exactPoolCount },
     phase: "playing",
     players,
     pool,
@@ -200,35 +227,60 @@ function isPlayerEligibleForCurrentAuction(room: RoomDocument, player: PlayerSta
   return player.purchasedItems.length < room.config.itemsPerPlayer;
 }
 
+export function canAnyOpponentOutbid(room: RoomDocument): boolean {
+  const nextMinBid =
+    room.highestBidderId === null
+      ? room.config.minBasePrice
+      : room.currentBid + room.config.minBidIncrement;
+
+  return Object.values(room.players).some(
+    (other) =>
+      other.id !== room.highestBidderId &&
+      isPlayerEligibleForCurrentAuction(room, other) &&
+      !room.passedPlayerIds.includes(other.id) &&
+      getPlayerMaxAllowedBid(room, other.id) >= nextMinBid
+  );
+}
+
 export function placeBid(room: RoomDocument, playerId: string, amount: number): RoomDocument {
   const p = room.players[playerId];
   if (!p) throw new Error("Player not found.");
   if (!isPlayerEligibleForCurrentAuction(room, p)) throw new Error("Your roster slot is already filled.");
   if (room.passedPlayerIds.includes(playerId)) throw new Error("You already passed this item.");
 
-  const minRequired = room.highestBidderId === null ? room.config.minBasePrice : room.currentBid + room.config.minBidIncrement;
+  const minRequired =
+    room.highestBidderId === null
+      ? room.config.minBasePrice
+      : room.currentBid + room.config.minBidIncrement;
   if (amount < minRequired) throw new Error(`Minimum bid is ${minRequired}.`);
+
+  if (room.highestBidderId !== null && room.config.maxBidIncrement && room.config.maxBidIncrement > 0) {
+    const maxAllowedStep = room.currentBid + room.config.maxBidIncrement;
+    if (amount > maxAllowedStep) {
+      throw new Error(`Max increment is +${room.config.maxBidIncrement} (up to ${maxAllowedStep}).`);
+    }
+  }
+
   const maxAllowed = getPlayerMaxAllowedBid(room, playerId);
   if (amount > maxAllowed) throw new Error(`Max safe bid is ${maxAllowed}.`);
 
-  const nextRoom: RoomDocument = {
+  const provisional: RoomDocument = {
     ...room,
     currentBid: amount,
     highestBidderId: playerId,
-    turnDeadline: Date.now() + room.config.turnTimerSeconds * 1000,
     updatedAt: Date.now(),
   };
 
-  const eligibleOthers = Object.values(nextRoom.players).filter(
-    (other) =>
-      other.id !== playerId &&
-      isPlayerEligibleForCurrentAuction(nextRoom, other) &&
-      !nextRoom.passedPlayerIds.includes(other.id)
-  );
-  if (eligibleOthers.length === 0) {
-    return resolveCurrentAuctionItem(nextRoom);
-  }
-  return nextRoom;
+  // If no opponent is eligible or able to afford the next bid step, snap countdown to 3 seconds
+  const opponentCanCounter = canAnyOpponentOutbid(provisional);
+  const nextDeadline = opponentCanCounter
+    ? Date.now() + room.config.turnTimerSeconds * 1000
+    : Date.now() + 3000;
+
+  return {
+    ...provisional,
+    turnDeadline: nextDeadline,
+  };
 }
 
 export function passTurn(room: RoomDocument, playerId: string): RoomDocument {
@@ -245,8 +297,11 @@ export function passTurn(room: RoomDocument, playerId: string): RoomDocument {
   if (nextRoom.highestBidderId === null && activeBidders.length === 0) {
     return resolveCurrentAuctionItem(nextRoom);
   }
-  if (nextRoom.highestBidderId !== null && activeBidders.length <= 1) {
-    return resolveCurrentAuctionItem(nextRoom);
+  if (nextRoom.highestBidderId !== null && (!canAnyOpponentOutbid(nextRoom) || activeBidders.length <= 1)) {
+    return {
+      ...nextRoom,
+      turnDeadline: Math.min(nextRoom.turnDeadline || Date.now() + 3000, Date.now() + 3000),
+    };
   }
   return nextRoom;
 }
@@ -400,7 +455,7 @@ export function submitKeepOrCutChoice(
 
   const updatedDecisions = {
     ...p.decisions,
-    [current.id]: { choice, lockedAt: Date.now(), autoAssigned: false },
+    [current.id]: { choice, autoAssigned: false },
   };
 
   if (nextKeeps === 0 || nextCuts === 0) {
@@ -408,7 +463,7 @@ export function submitKeepOrCutChoice(
     for (let idx = room.currentItemIndex + 1; idx < room.pool.length; idx++) {
       const futureItem = room.pool[idx];
       if (!updatedDecisions[futureItem.id]) {
-        updatedDecisions[futureItem.id] = { choice: forced, lockedAt: Date.now(), autoAssigned: true };
+        updatedDecisions[futureItem.id] = { choice: forced, autoAssigned: true };
       }
     }
   }

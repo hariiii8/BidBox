@@ -45,31 +45,27 @@ export interface PlayerState {
   avatar: string;
   isHost: boolean;
   joinedAt: number;
-  // Auction & Movie Crew fields (ignored in Keep or Cut)
   budget: number;
   purchasedItems: PoolItem[];
-  // Keep or Cut fields (zero budget/price used)
   keepsRemaining: number;
   cutsRemaining: number;
   decisions: Record<string, KeepCutDecision>;
   hasActedCurrentTurn: boolean;
-  // Results screen peer vote
   votedForPlayerId?: string;
 }
 
 export interface RoomConfig {
   mode: GameMode;
-  targetPlayerCount: number; // Unrestricted custom positive integer (N)
-  categoryPrompt: string; // Verbatim AI command prompt
-  // Auction & Movie Crew settings (completely hidden & unused in keep_or_cut)
-  totalPoolSize: number; // Unrestricted custom integer (L)
-  itemsPerPlayer: number; // Unrestricted custom integer (K)
-  startingBudget: number; // Custom integer (B)
+  targetPlayerCount: number;
+  categoryPrompt: string;
+  totalPoolSize: number;
+  itemsPerPlayer: number;
+  startingBudget: number;
   minBidIncrement: number;
+  maxBidIncrement?: number;
   minBasePrice: number;
   turnTimerSeconds: number;
-  // Keep or Cut settings (no budget fields)
-  keepOrCutTotal: number; // Custom even integer (M)
+  keepOrCutTotal: number;
 }
 
 export interface ActivityLogEntry {
@@ -86,7 +82,7 @@ export interface RoomDocument {
   pool: PoolItem[];
   currentItemIndex: number;
   loopRound: number;
-  activeSubCategoryIndex: number; // 0..5 for movie_crew
+  activeSubCategoryIndex: number;
   currentBid: number;
   highestBidderId: string | null;
   passedPlayerIds: string[];

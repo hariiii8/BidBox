@@ -1,8 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { RoomDocument, GameMode } from "@/types/game";
-import { updateRoomConfig, validateStartMatch, startMatch } from "@/lib/gameEngine";
+import {
+  updateRoomConfig,
+  validateStartMatch,
+  startMatch,
+  computeRequiredPoolSize,
+} from "@/lib/gameEngine";
 import { mutateRoom } from "@/lib/roomStore";
 import { parseCustomListText } from "@/lib/curatedPacks";
 
@@ -28,11 +33,51 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pasteText, setPasteText] = useState("");
 
+  // Local string drafts so mobile users can clear inputs completely without fighting auto-correction
+  const [playersInput, setPlayersInput] = useState(String(room.config.targetPlayerCount || 2));
+  const [slotsInput, setSlotsInput] = useState(String(room.config.itemsPerPlayer || 5));
+  const [budgetInput, setBudgetInput] = useState(String(room.config.startingBudget || 1000));
+  const [basePriceInput, setBasePriceInput] = useState(String(room.config.minBasePrice || 20));
+  const [minStepInput, setMinStepInput] = useState(String(room.config.minBidIncrement || 10));
+  const [maxIncInput, setMaxIncInput] = useState(String(room.config.maxBidIncrement ?? 200));
+  const [timerInput, setTimerInput] = useState(String(room.config.turnTimerSeconds || 15));
+  const [keepSlotsInput, setKeepSlotsInput] = useState(String(Math.floor((room.config.keepOrCutTotal || 8) / 2)));
+
+  useEffect(() => {
+    setPlayersInput(String(room.config.targetPlayerCount || 2));
+    setSlotsInput(String(room.config.itemsPerPlayer || 5));
+    setBudgetInput(String(room.config.startingBudget || 1000));
+    setBasePriceInput(String(room.config.minBasePrice || 20));
+    setMinStepInput(String(room.config.minBidIncrement || 10));
+    setMaxIncInput(room.config.maxBidIncrement ? String(room.config.maxBidIncrement) : "");
+    setTimerInput(String(room.config.turnTimerSeconds || 15));
+    setKeepSlotsInput(String(Math.floor((room.config.keepOrCutTotal || 8) / 2)));
+  }, [
+    room.config.targetPlayerCount,
+    room.config.itemsPerPlayer,
+    room.config.startingBudget,
+    room.config.minBasePrice,
+    room.config.minBidIncrement,
+    room.config.maxBidIncrement,
+    room.config.turnTimerSeconds,
+    room.config.keepOrCutTotal,
+  ]);
+
   const players = Object.values(room.players).sort((a, b) => a.joinedAt - b.joinedAt);
   const isHost = Boolean(room.players[currentPlayerId]?.isHost);
-  const count = players.length;
+  const connectedCount = players.length;
   const check = validateStartMatch(room);
-  const effectiveM = room.config.keepOrCutTotal % 2 === 0 ? room.config.keepOrCutTotal : room.config.keepOrCutTotal + 1;
+
+  const effectivePlayers = Math.max(2, Number(playersInput) || connectedCount || 2);
+  const calculatedDeckSize = computeRequiredPoolSize(
+    {
+      ...room.config,
+      targetPlayerCount: effectivePlayers,
+      itemsPerPlayer: Math.max(1, Number(slotsInput) || 5),
+      keepOrCutTotal: Math.max(1, Number(keepSlotsInput) || 4) * 2,
+    },
+    effectivePlayers
+  );
 
   const patchConfig = async (patch: Partial<RoomDocument["config"]>) => {
     try {
@@ -53,12 +98,7 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
   const handleGenerateList = async () => {
     setIsGenerating(true);
     setErrorMsg(null);
-    const exactCount =
-      room.config.mode === "custom_auction"
-        ? room.config.totalPoolSize
-        : room.config.mode === "movie_crew"
-        ? 6 * (Math.max(2, count) + 1)
-        : effectiveM;
+    const exactCount = calculatedDeckSize;
     try {
       const clientApiKey = typeof window !== "undefined" ? localStorage.getItem("draftglass_gemini_key") || undefined : undefined;
       const res = await fetch("/api/generate-list", {
@@ -68,14 +108,19 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
           mode: room.config.mode,
           categoryPrompt: room.config.categoryPrompt,
           exactCount,
-          playerCount: Math.max(2, count),
+          playerCount: effectivePlayers,
           clientApiKey,
         }),
       });
       const data = await res.json();
       if (!Array.isArray(data.items) || data.items.length === 0) throw new Error("No items generated");
       const shuffled = [...data.items].sort(() => Math.random() - 0.5);
-      const next = await mutateRoom(room.code, (r) => ({ ...r, pool: shuffled, updatedAt: Date.now() }));
+      const next = await mutateRoom(room.code, (r) => ({
+        ...r,
+        config: { ...r.config, totalPoolSize: exactCount },
+        pool: shuffled,
+        updatedAt: Date.now(),
+      }));
       onRoomMutated(next);
       setSourceLabel(data.source === "gemini" ? "Gemini AI" : "Curated Pack");
     } catch (e) {
@@ -145,9 +190,9 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
         </div>
 
         <div className="liquid-pill px-4 py-2.5 text-xs font-medium">
-          {count < 2
-            ? `Waiting for friends to join... (${count} connected — need at least 2 players)`
-            : `${count} players connected — ready to play!`}
+          {connectedCount < 2
+            ? `Waiting for friends to join... (${connectedCount}/${room.config.targetPlayerCount} players — need at least 2)`
+            : `${connectedCount}/${room.config.targetPlayerCount} players connected — ready to play!`}
         </div>
       </section>
 
@@ -175,10 +220,15 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
         })}
       </section>
 
-      {/* Host Configuration (Blind Deck — Names Hidden Until Live Auction) */}
+      {/* Host Configuration */}
       {isHost ? (
         <section className="liquid-panel p-5 space-y-4">
-          <h3 className="text-lg font-bold">Host Setup</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-lg font-bold">Host Setup</h3>
+            <span className="liquid-pill px-3 py-1 text-xs font-bold text-[var(--accent-primary)]">
+              Auto Deck: {calculatedDeckSize} Cards
+            </span>
+          </div>
 
           <div className="space-y-2">
             <label className="text-xs font-semibold opacity-80 block">Category / Theme</label>
@@ -203,64 +253,268 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
             </div>
           </div>
 
+          {/* Clearable Mobile-Friendly Inputs */}
           {room.config.mode === "custom_auction" && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div>
-                <label className="text-[11px] opacity-80 block mb-1">Pool Size</label>
-                <input
-                  type="number"
-                  className="liquid-input w-full px-3 py-2 text-sm"
-                  min={2}
-                  value={room.config.totalPoolSize}
-                  onChange={(e) => patchConfig({ totalPoolSize: Math.max(2, Number(e.target.value) || 2) })}
-                />
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Players Count</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={playersInput}
+                    onChange={(e) => setPlayersInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(2, Number(playersInput) || 2);
+                      setPlayersInput(String(val));
+                      patchConfig({ targetPlayerCount: val });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Slots / Player</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={slotsInput}
+                    onChange={(e) => setSlotsInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(1, Number(slotsInput) || 5);
+                      setSlotsInput(String(val));
+                      patchConfig({ itemsPerPlayer: val });
+                    }}
+                  />
+                </div>
               </div>
-              <div>
-                <label className="text-[11px] opacity-80 block mb-1">Slots / Player</label>
-                <input
-                  type="number"
-                  className="liquid-input w-full px-3 py-2 text-sm"
-                  min={1}
-                  value={room.config.itemsPerPlayer}
-                  onChange={(e) => patchConfig({ itemsPerPlayer: Math.max(1, Number(e.target.value) || 1) })}
-                />
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Starting Budget</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={budgetInput}
+                    onChange={(e) => setBudgetInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(10, Number(budgetInput) || 1000);
+                      setBudgetInput(String(val));
+                      patchConfig({ startingBudget: val });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Starting Price</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={basePriceInput}
+                    onChange={(e) => setBasePriceInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(1, Number(basePriceInput) || 20);
+                      setBasePriceInput(String(val));
+                      patchConfig({ minBasePrice: val });
+                    }}
+                  />
+                </div>
               </div>
-              <div>
-                <label className="text-[11px] opacity-80 block mb-1">Budget (pts)</label>
-                <input
-                  type="number"
-                  className="liquid-input w-full px-3 py-2 text-sm"
-                  min={100}
-                  step={100}
-                  value={room.config.startingBudget}
-                  onChange={(e) => patchConfig({ startingBudget: Math.max(100, Number(e.target.value) || 1000) })}
-                />
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Min Step</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3 py-2.5 text-base font-bold"
+                    value={minStepInput}
+                    onChange={(e) => setMinStepInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(1, Number(minStepInput) || 10);
+                      setMinStepInput(String(val));
+                      patchConfig({ minBidIncrement: val });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Max Increment</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="None"
+                    className="liquid-input w-full px-3 py-2.5 text-base font-bold"
+                    value={maxIncInput}
+                    onChange={(e) => setMaxIncInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = maxIncInput === "" ? undefined : Math.max(1, Number(maxIncInput));
+                      patchConfig({ maxBidIncrement: val });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Bid Timer (s)</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3 py-2.5 text-base font-bold"
+                    value={timerInput}
+                    onChange={(e) => setTimerInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(3, Number(timerInput) || 15);
+                      setTimerInput(String(val));
+                      patchConfig({ turnTimerSeconds: val });
+                    }}
+                  />
+                </div>
               </div>
-              <div>
-                <label className="text-[11px] opacity-80 block mb-1">Base Bid</label>
-                <input
-                  type="number"
-                  className="liquid-input w-full px-3 py-2 text-sm"
-                  min={10}
-                  step={10}
-                  value={room.config.minBasePrice}
-                  onChange={(e) => patchConfig({ minBasePrice: Math.max(10, Number(e.target.value) || 50) })}
-                />
+
+              <p className="text-[11px] opacity-75">
+                Formula: ({effectivePlayers} players × {Math.max(1, Number(slotsInput) || 5)} slots) + {effectivePlayers} extra ={" "}
+                <strong>{calculatedDeckSize} total cards</strong>.
+              </p>
+            </div>
+          )}
+
+          {room.config.mode === "movie_crew" && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Players Count</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={playersInput}
+                    onChange={(e) => setPlayersInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(2, Number(playersInput) || 2);
+                      setPlayersInput(String(val));
+                      patchConfig({ targetPlayerCount: val });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Starting Budget</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={budgetInput}
+                    onChange={(e) => setBudgetInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(10, Number(budgetInput) || 1000);
+                      setBudgetInput(String(val));
+                      patchConfig({ startingBudget: val });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Starting Price</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={basePriceInput}
+                    onChange={(e) => setBasePriceInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(1, Number(basePriceInput) || 20);
+                      setBasePriceInput(String(val));
+                      patchConfig({ minBasePrice: val });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Min Step</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={minStepInput}
+                    onChange={(e) => setMinStepInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(1, Number(minStepInput) || 10);
+                      setMinStepInput(String(val));
+                      patchConfig({ minBidIncrement: val });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Max Increment</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="None"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={maxIncInput}
+                    onChange={(e) => setMaxIncInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = maxIncInput === "" ? undefined : Math.max(1, Number(maxIncInput));
+                      patchConfig({ maxBidIncrement: val });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Bid Timer (s)</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={timerInput}
+                    onChange={(e) => setTimerInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(3, Number(timerInput) || 15);
+                      setTimerInput(String(val));
+                      patchConfig({ turnTimerSeconds: val });
+                    }}
+                  />
+                </div>
               </div>
+              <p className="text-[11px] opacity-75">
+                6 Crew Categories × ({effectivePlayers} players + 1 extra) = <strong>{calculatedDeckSize} total cards</strong>.
+              </p>
             </div>
           )}
 
           {room.config.mode === "keep_or_cut" && (
-            <div>
-              <label className="text-xs opacity-80 block mb-1">Total Cards in Deck (Even Number)</label>
-              <input
-                type="number"
-                className="liquid-input w-32 px-3 py-2 text-sm"
-                min={2}
-                step={2}
-                value={effectiveM}
-                onChange={(e) => patchConfig({ keepOrCutTotal: Math.max(2, Number(e.target.value) || 8) })}
-              />
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Players Count</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={playersInput}
+                    onChange={(e) => setPlayersInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(2, Number(playersInput) || 2);
+                      setPlayersInput(String(val));
+                      patchConfig({ targetPlayerCount: val });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] uppercase tracking-wider opacity-75 block mb-1">Keep Slots (Cut = Same)</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="liquid-input w-full px-3.5 py-2.5 text-base font-bold"
+                    value={keepSlotsInput}
+                    onChange={(e) => setKeepSlotsInput(e.target.value.replace(/\D/g, ""))}
+                    onBlur={() => {
+                      const val = Math.max(1, Number(keepSlotsInput) || 4);
+                      setKeepSlotsInput(String(val));
+                      patchConfig({ keepOrCutTotal: val * 2 });
+                    }}
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] opacity-75">
+                {Math.max(1, Number(keepSlotsInput) || 4)} Keep slots + {Math.max(1, Number(keepSlotsInput) || 4)} Cut slots ={" "}
+                <strong>{calculatedDeckSize} exact cards</strong> (zero extras).
+              </p>
             </div>
           )}
 
@@ -271,7 +525,7 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
               onClick={handleGenerateList}
               className="spring-tap px-5 py-3 rounded-2xl font-bold text-sm bg-[var(--accent-primary)] text-white disabled:opacity-50"
             >
-              {isGenerating ? "Generating..." : "Generate Mystery Deck"}
+              {isGenerating ? "Generating..." : `Generate ${calculatedDeckSize} Mystery Cards`}
             </button>
             <button
               type="button"
@@ -289,7 +543,7 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
                 onClick={handleShufflePool}
                 className="liquid-pill spring-tap px-3.5 py-3 text-xs font-semibold"
               >
-                Shuffle Deck
+                Shuffle
               </button>
             )}
             {sourceLabel && <span className="liquid-pill px-3 py-1.5 text-xs">{sourceLabel}</span>}
@@ -301,7 +555,7 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
                 🔒 {room.pool.length} Mystery Cards Sealed & Shuffled
               </p>
               <p className="text-xs opacity-75">
-                All names stay hidden from everyone (including the Host) until each card drops into the live auction!
+                All names stay hidden from everyone (including the Host) until each card drops into the live game.
               </p>
             </div>
           )}
