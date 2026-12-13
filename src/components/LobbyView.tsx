@@ -23,7 +23,7 @@ const MODES: { id: GameMode; title: string; desc: string; tint: string }[] = [
   { id: "keep_or_cut", title: "Keep or Cut", desc: "Blind 1-by-1 reveals with 50/50 quotas & zero budgets", tint: "liquid-tint-keepcut" },
 ];
 
-const QUICK_TOPICS = ["Tamil Cinema Legends", "IPL Superstars", "Hollywood Icons", "Global Street Food", "Iconic Supercars"];
+const QUICK_TOPICS = ["Marvel Characters", "Tamil Cinema Legends", "IPL Superstars", "Hollywood Icons", "Global Street Food", "Iconic Supercars"];
 
 export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewProps) {
   const [isGenerating, setIsGenerating] = useState(false);
@@ -33,7 +33,6 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pasteText, setPasteText] = useState("");
 
-  // Local string drafts so mobile users can clear inputs completely without fighting auto-correction
   const [playersInput, setPlayersInput] = useState(String(room.config.targetPlayerCount || 2));
   const [slotsInput, setSlotsInput] = useState(String(room.config.itemsPerPlayer || 5));
   const [budgetInput, setBudgetInput] = useState(String(room.config.startingBudget || 1000));
@@ -100,7 +99,14 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
     setErrorMsg(null);
     const exactCount = calculatedDeckSize;
     try {
-      const clientApiKey = typeof window !== "undefined" ? localStorage.getItem("draftglass_gemini_key") || undefined : undefined;
+      const clientApiKey =
+        typeof window !== "undefined"
+          ? localStorage.getItem("draftglass_gemini_key") ||
+            localStorage.getItem("bidbox_gemini_key") ||
+            localStorage.getItem("gemini_api_key") ||
+            undefined
+          : undefined;
+
       const res = await fetch("/api/generate-list", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -113,7 +119,9 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
         }),
       });
       const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || "API list generation failed");
       if (!Array.isArray(data.items) || data.items.length === 0) throw new Error("No items generated");
+
       const shuffled = [...data.items].sort(() => Math.random() - 0.5);
       const next = await mutateRoom(room.code, (r) => ({
         ...r,
@@ -236,7 +244,7 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
               type="text"
               value={room.config.categoryPrompt}
               onChange={(e) => patchConfig({ categoryPrompt: e.target.value })}
-              placeholder="e.g., Tamil Cinema Legends, IPL Superstars, Street Food..."
+              placeholder="e.g., Marvel Characters, Tamil Cinema Legends, IPL Superstars..."
               className="liquid-input w-full px-4 py-3 text-sm"
             />
             <div className="flex flex-wrap gap-1.5 pt-1">
@@ -253,7 +261,6 @@ export function LobbyView({ room, currentPlayerId, onRoomMutated }: LobbyViewPro
             </div>
           </div>
 
-          {/* Clearable Mobile-Friendly Inputs */}
           {room.config.mode === "custom_auction" && (
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3">

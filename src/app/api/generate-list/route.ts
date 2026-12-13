@@ -3,6 +3,24 @@ import { generateId } from "@/lib/id";
 import { generateFromBuiltInPacks } from "@/lib/curatedPacks";
 
 const SMART_TOPIC_BANKS: Record<string, { title: string; subtitle: string; contextTag: string }[]> = {
+  marvel: [
+    { title: "Iron Man (Tony Stark)", subtitle: "Genius billionaire · Mark LXXXV Armor", contextTag: "Avengers" },
+    { title: "Captain America (Steve Rogers)", subtitle: "Super Soldier · Vibranium Shield", contextTag: "First Avenger" },
+    { title: "Thor Odinson", subtitle: "God of Thunder · Stormbreaker & Mjolnir", contextTag: "Asgard" },
+    { title: "Spider-Man (Peter Parker)", subtitle: "Friendly Neighborhood Web-Slinger", contextTag: "Queens" },
+    { title: "Doctor Strange (Stephen Strange)", subtitle: "Master of the Mystic Arts · Time Stone", contextTag: "Kamar-Taj" },
+    { title: "Black Panther (T'Challa)", subtitle: "King of Wakanda · Vibranium Suit", contextTag: "Wakanda" },
+    { title: "Scarlet Witch (Wanda Maximoff)", subtitle: "Chaos Magic · Reality Warper", contextTag: "Nexus Being" },
+    { title: "Loki Laufeyson", subtitle: "God of Mischief · Keeper of the Multiverse", contextTag: "TVA" },
+    { title: "Hulk (Bruce Banner)", subtitle: "Gamma-Powered Avenger · World Breaker", contextTag: "Sakaar" },
+    { title: "Black Widow (Natasha Romanoff)", subtitle: "Master Spy & Tactical Assassin", contextTag: "S.H.I.E.L.D." },
+    { title: "Deadpool (Wade Wilson)", subtitle: "Merc with a Mouth · Regenerative Healing", contextTag: "X-Force" },
+    { title: "Wolverine (Logan)", subtitle: "Adamantium Claws · Mutant Survivor", contextTag: "X-Men" },
+    { title: "Thanos", subtitle: "Mad Titan · Infinity Gauntlet", contextTag: "Titan" },
+    { title: "Moon Knight (Marc Spector)", subtitle: "Fist of Khonshu · Lunar Avatar", contextTag: "Midnight" },
+    { title: "Daredevil (Matt Murdock)", subtitle: "The Man Without Fear · Hell's Kitchen", contextTag: "Defenders" },
+    { title: "Magneto (Erik Lehnsherr)", subtitle: "Master of Magnetism · Omega Mutant", contextTag: "Brotherhood" },
+  ],
   tamil: [
     { title: "Rajinikanth", subtitle: "Superstar · Baashha / Enthiran", contextTag: "Mass Icon" },
     { title: "Kamal Haasan", subtitle: "Ulaganayagan · Nayakan / Vikram", contextTag: "Method Legend" },
@@ -34,10 +52,6 @@ const SMART_TOPIC_BANKS: Record<string, { title: string; subtitle: string; conte
     { title: "Sunil Narine", subtitle: "KKR · Pinch-Hitter & Off-Spinner", contextTag: "MVP" },
     { title: "Andre Russell", subtitle: "KKR · Dre Russ Power Hitter", contextTag: "Muscle" },
     { title: "David Warner", subtitle: "SRH · 3× Orange Cap Winner", contextTag: "Explosive" },
-    { title: "KL Rahul", subtitle: "LSG / PBKS · Classical Opener", contextTag: "Anchor" },
-    { title: "Suryakumar Yadav", subtitle: "MI · SKY 360 Batter", contextTag: "T20 No.1" },
-    { title: "Lasith Malinga", subtitle: "MI · Slinga Yorker Legend", contextTag: "Hall of Fame" },
-    { title: "Chris Gayle", subtitle: "RCB · 175* Universe Boss", contextTag: "Six Machine" },
   ],
   hollywood: [
     { title: "Leonardo DiCaprio", subtitle: "Inception / The Wolf of Wall Street", contextTag: "Oscar Winner" },
@@ -88,12 +102,14 @@ function buildSmartFallback(mode: GameMode, categoryPrompt: string, exactCount: 
 
   const q = categoryPrompt.toLowerCase();
   let bank = SMART_TOPIC_BANKS.tamil;
-  if (q.includes("ipl") || q.includes("cricket")) bank = SMART_TOPIC_BANKS.ipl;
+  if (q.includes("marvel") || q.includes("avengers") || q.includes("mcu") || q.includes("superhero")) bank = SMART_TOPIC_BANKS.marvel;
+  else if (q.includes("ipl") || q.includes("cricket")) bank = SMART_TOPIC_BANKS.ipl;
   else if (q.includes("hollywood") || q.includes("oscar") || q.includes("english")) bank = SMART_TOPIC_BANKS.hollywood;
   else if (q.includes("food") || q.includes("biryani") || q.includes("street")) bank = SMART_TOPIC_BANKS.food;
   else if (q.includes("car") || q.includes("supercar") || q.includes("f1")) bank = SMART_TOPIC_BANKS.supercars;
   else {
     bank = [
+      ...SMART_TOPIC_BANKS.marvel,
       ...SMART_TOPIC_BANKS.tamil,
       ...SMART_TOPIC_BANKS.ipl,
       ...SMART_TOPIC_BANKS.hollywood,
@@ -131,46 +147,69 @@ export async function POST(req: Request) {
     const playerCount = Math.max(2, Number(body.playerCount) || 2);
     const apiKey = String(body.clientApiKey || process.env.GEMINI_API_KEY || "").trim();
 
+    let geminiError: string | null = null;
+
     if (apiKey) {
       const perRole = playerCount + 1;
       const roleNote =
         mode === "movie_crew"
           ? `Return strictly ${perRole} real, famous people/items for EACH subCategory (${MOVIE_SUB_CATEGORIES.map((r) => r.key).join(", ")}), totaling ${exactCount} items.`
-          : `Return strictly ${exactCount} real, specific, well-known named items.`;
+          : `Return strictly ${exactCount} real, specific, well-known named items matching "${categoryPrompt}".`;
 
-      const prompt = `Generate a party draft list for theme "${categoryPrompt || "Tamil Cinema Legends"}". NEVER use generic names like "Item 1" or "Description 1". ${roleNote} Return valid JSON only with shape: {"items":[{"title":"Real Name","subtitle":"Known for / role / detail","contextTag":"Short badge","subCategory":"optional string"}]}.`;
+      const prompt = `Generate a party draft list strictly about "${categoryPrompt || "Tamil Cinema Legends"}". NEVER use generic names like "Item 1" or "Description 1". ${roleNote} Return valid JSON only with shape: {"items":[{"title":"Real Name","subtitle":"Known for / role / detail","contextTag":"Short badge","subCategory":"optional string"}]}.`;
 
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: { responseMimeType: "application/json", temperature: 0.85 },
-            }),
+      const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"];
+
+      for (const model of models) {
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: { responseMimeType: "application/json", temperature: 0.85 },
+              }),
+            }
+          );
+
+          if (!res.ok) {
+            const errBody = await res.json().catch(() => ({}));
+            geminiError = errBody?.error?.message || `Gemini API error (${res.status})`;
+            continue;
           }
-        );
 
-        if (res.ok) {
           const data = await res.json();
-          const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+          const rawText = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}")
+            .replace(/```json|```/gi, "")
+            .trim();
           const parsed = JSON.parse(rawText);
           const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+
           if (rawItems.length >= exactCount) {
-            const items: PoolItem[] = rawItems.slice(0, exactCount).map((entry: Record<string, unknown>) => ({
+            const items: PoolItem[] = rawItems.slice(0, exactCount).map((entry: Record<string, unknown>, idx: number) => ({
               id: generateId("item"),
               title: String(entry.title || "").trim(),
               subtitle: String(entry.subtitle || "").trim(),
               contextTag: String(entry.contextTag || categoryPrompt || "Featured").trim(),
-              subCategory: entry.subCategory ? (String(entry.subCategory) as PoolItem["subCategory"]) : undefined,
+              subCategory:
+                mode === "movie_crew"
+                  ? ((entry.subCategory as PoolItem["subCategory"]) ||
+                    MOVIE_SUB_CATEGORIES[Math.floor(idx / perRole) % MOVIE_SUB_CATEGORIES.length].key)
+                  : undefined,
               status: "pending",
             }));
             return Response.json({ items, source: "gemini" });
+          } else {
+            geminiError = `Gemini returned ${rawItems.length} items instead of ${exactCount}`;
           }
+        } catch (err) {
+          geminiError = err instanceof Error ? err.message : "Failed to parse Gemini response";
         }
       }
+
+      return Response.json({ items: [], error: geminiError || "Gemini API call failed" }, { status: 502 });
     }
 
     const fallbackItems = buildSmartFallback(mode, categoryPrompt, exactCount, playerCount);
