@@ -1,4 +1,4 @@
-const CACHE_NAME = "bidbox-v4";
+const CACHE_NAME = "bidbox-v5";
 
 self.addEventListener("install", () => {
   // Waits until user taps "Update Now"
