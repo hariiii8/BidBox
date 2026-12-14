@@ -176,15 +176,15 @@ export function ResultsView({ room, currentPlayerId, onRoomMutated }: ResultsVie
                     )}
                     <p className="text-xs opacity-75">
                       {room.config.mode === "keep_or_cut"
-                        ? `${entry.keptItems.length} Kept · ${entry.cutItems.length} Cut`
-                        : `${p.budget} pts left · Spent ${entry.totalSpent} pts`}{" "}
-                      · {entry.rosterPoints} item pts · {entry.votes} {entry.votes === 1 ? "vote" : "votes"}
+                        ? `${entry.keptItems.length} Kept · ${entry.cutItems.length} Cut · ${entry.rosterPoints} Item Pts`
+                        : `${p.budget} pts left · Spent ${entry.totalSpent} pts · ${entry.rosterPoints} item pts`}{" "}
+                      · {entry.votes} {entry.votes === 1 ? "vote" : "votes"}
                     </p>
                   </div>
                 </div>
 
                 <div className="text-right shrink-0">
-                  <p className="text-[10px] uppercase tracking-wider opacity-70">Final Score</p>
+                  <p className="text-[10px] uppercase tracking-wider opacity-70">Total Score</p>
                   <p className="text-2xl font-black text-[var(--accent-primary)]">
                     {entry.finalScore}
                   </p>
@@ -192,6 +192,11 @@ export function ResultsView({ room, currentPlayerId, onRoomMutated }: ResultsVie
                     {entry.rosterPoints} pts{entry.votes > 0 ? ` + ${entry.votes * 5} vote` : ""}
                   </p>
                 </div>
+                {room.config.mode === "keep_or_cut" && entry.cutItems.length > 0 && (
+                  <p className="text-[11px] opacity-60 pt-1">
+                    Cut: {entry.cutItems.map(({ item }) => `${item.title} (${item.pointValue ?? 75} pts)`).join(", ")}
+                  </p>
+                )}
               </div>
 
               {evalData?.verdict && (
@@ -206,13 +211,16 @@ export function ResultsView({ room, currentPlayerId, onRoomMutated }: ResultsVie
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {room.config.mode === "keep_or_cut" ? (
-                    entry.keptItems.map(({ item }) => {
+                    entry.keptItems.map(({ item, autoAssigned }) => {
                       const itemEval = evalData?.itemScores?.[item.id];
                       const pts = item.pointValue ?? 75;
                       return (
                         <div key={item.id} className="liquid-panel p-3 text-xs border border-[var(--accent-keep)]/30 space-y-1">
                           <div className="flex items-center justify-between gap-2">
-                            <p className="font-extrabold text-[var(--accent-keep)] line-clamp-1">{item.title}</p>
+                            <p className="font-extrabold text-[var(--accent-keep)] line-clamp-1">
+                              {item.title}
+                              {autoAssigned && <span className="ml-1 text-[10px] opacity-70">(Auto)</span>}
+                            </p>
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 shrink-0">
                               💎 {pts} pts
                             </span>
@@ -247,6 +255,11 @@ export function ResultsView({ room, currentPlayerId, onRoomMutated }: ResultsVie
                     })
                   )}
                 </div>
+                {room.config.mode === "keep_or_cut" && entry.cutItems.length > 0 && (
+                  <p className="text-[11px] opacity-60 pt-1">
+                    Cut: {entry.cutItems.map(({ item }) => `${item.title} (${item.pointValue ?? 75} pts)`).join(", ")}
+                  </p>
+                )}
               </div>
             </div>
           );
