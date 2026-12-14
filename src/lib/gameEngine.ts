@@ -529,6 +529,8 @@ export interface PlayerStanding {
   player: PlayerState;
   votes: number;
   totalSpent: number;
+  rosterPoints: number;
+  finalScore: number;
   keptItems: { item: PoolItem; autoAssigned: boolean }[];
   cutItems: { item: PoolItem; autoAssigned: boolean }[];
 }
@@ -551,16 +553,30 @@ export function computeResultsSummary(room: RoomDocument): { standings: PlayerSt
       if (dec?.choice === "keep") keptItems.push({ item, autoAssigned: dec.autoAssigned });
       else if (dec?.choice === "cut") cutItems.push({ item, autoAssigned: dec.autoAssigned });
     }
+    const activeItems =
+      room.config.mode === "keep_or_cut"
+        ? keptItems.map((k) => k.item)
+        : player.purchasedItems;
+    const rosterPoints = activeItems.reduce((sum, item) => sum + (item.pointValue ?? 75), 0);
+    const votes = voteCounts[player.id] || 0;
+    const finalScore = rosterPoints + votes * 5;
     return {
       player,
-      votes: voteCounts[player.id] || 0,
+      votes,
       totalSpent,
+      rosterPoints,
+      finalScore,
       keptItems,
       cutItems,
     };
   });
 
-  standings.sort((a, b) => b.votes - a.votes || b.player.budget - a.player.budget);
+  standings.sort(
+    (a, b) =>
+      b.finalScore - a.finalScore ||
+      b.rosterPoints - a.rosterPoints ||
+      b.player.budget - a.player.budget
+  );
   return { standings };
 }
 

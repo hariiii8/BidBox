@@ -29,6 +29,7 @@ export interface PoolItem {
   subtitle: string;
   contextTag: string;
   subCategory?: MovieSubCategory;
+  pointValue?: number; // Hidden 10..100 value revealed only in ResultsView
   status: "pending" | "sold" | "unsold";
   soldToPlayerId?: string;
   soldPrice?: number;

@@ -60,6 +60,11 @@ export const footballSuperstars = [
   { title: "Cristiano Ronaldo", subtitle: "Record Breaker", contextTag: "football", subCategory: undefined },
 ];
 
+function computeDeterministicPointValue(title: string, subtitle: string): number {
+  const hash = (title + subtitle).split("").reduce((acc, ch) => acc + ch.charCodeAt(0) * 17, 0);
+  return 50 + (hash % 49); // 50..98
+}
+
 export function generateFromBuiltInPacks({
   mode,
   categoryPrompt,
@@ -75,12 +80,15 @@ export function generateFromBuiltInPacks({
 
   // Basic implementation - return exactCount items with pending status
   for (let i = 0; i < exactCount; i++) {
+    const title = `Item ${i + 1}`;
+    const subtitle = `Description ${i + 1}`;
     items.push({
       id: generateId("item"),
-      title: `Item ${i + 1}`,
-      subtitle: `Description ${i + 1}`,
+      title,
+      subtitle,
       contextTag: "general",
       subCategory: mode === "movie_crew" ? "hero" : undefined,
+      pointValue: computeDeterministicPointValue(title, subtitle),
       status: "pending",
     });
   }
@@ -99,12 +107,15 @@ export function parseCustomListText(rawText: string, mode: GameMode): PoolItem[]
       mode === "movie_crew"
         ? MOVIE_SUB_CATEGORIES[idx % MOVIE_SUB_CATEGORIES.length].key
         : undefined;
+    const title = parts[0] || `Item ${idx + 1}`;
+    const subtitle = parts[1] || "Custom Entry";
     return {
       id: generateId("item"),
-      title: parts[0] || `Item ${idx + 1}`,
-      subtitle: parts[1] || "Custom Entry",
+      title,
+      subtitle,
       contextTag: parts[2] || "Player Added",
       subCategory,
+      pointValue: computeDeterministicPointValue(title, subtitle),
       status: "pending",
     };
   });

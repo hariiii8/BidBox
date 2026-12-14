@@ -93,6 +93,11 @@ const SMART_TOPIC_BANKS: Record<string, { title: string; subtitle: string; conte
   ],
 };
 
+function computeDeterministicPointValue(title: string, subtitle: string): number {
+  const hash = (title + subtitle).split("").reduce((acc, ch) => acc + ch.charCodeAt(0) * 17, 0);
+  return 50 + (hash % 49); // 50..98
+}
+
 function buildSmartFallback(mode: GameMode, categoryPrompt: string, exactCount: number, playerCount: number): PoolItem[] {
   const builtIn = generateFromBuiltInPacks({ mode, categoryPrompt, exactCount, playerCount });
   const looksGeneric = builtIn.some((i) => /^Item \d+$/i.test(i.title.trim()));
@@ -132,6 +137,7 @@ function buildSmartFallback(mode: GameMode, categoryPrompt: string, exactCount: 
       subtitle: pick.subtitle,
       contextTag: categoryPrompt || pick.contextTag,
       subCategory,
+      pointValue: computeDeterministicPointValue(pick.title, pick.subtitle),
       status: "pending",
     });
   }
@@ -156,7 +162,7 @@ export async function POST(req: Request) {
           ? `Return strictly ${perRole} real, famous people/items for EACH subCategory (${MOVIE_SUB_CATEGORIES.map((r) => r.key).join(", ")}), totaling ${exactCount} items.`
           : `Return strictly ${exactCount} real, specific, well-known named items matching "${categoryPrompt}".`;
 
-      const prompt = `Generate a party draft list strictly about "${categoryPrompt || "Tamil Cinema Legends"}". NEVER use generic names like "Item 1" or "Description 1". ${roleNote} Return valid JSON only with shape: {"items":[{"title":"Real Name","subtitle":"Known for / role / detail","contextTag":"Short badge","subCategory":"optional string"}]}.`;
+      const prompt = `Generate a party draft list strictly about "${categoryPrompt || "Tamil Cinema Legends"}". NEVER use generic names like "Item 1" or "Description 1". ${roleNote} Return valid JSON only with shape: {"items":[{"title":"Real Name","subtitle":"Known for / role / detail","contextTag":"Short badge","pointValue":85,"subCategory":"optional string"}]}. For "pointValue", assign an objective integer from 40 to 100 representing the item's true star power, acclaim, and impact in that category.`;
 
       const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"];
 
@@ -188,18 +194,28 @@ export async function POST(req: Request) {
           const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
 
           if (rawItems.length >= exactCount) {
-            const items: PoolItem[] = rawItems.slice(0, exactCount).map((entry: Record<string, unknown>, idx: number) => ({
-              id: generateId("item"),
-              title: String(entry.title || "").trim(),
-              subtitle: String(entry.subtitle || "").trim(),
-              contextTag: String(entry.contextTag || categoryPrompt || "Featured").trim(),
-              subCategory:
-                mode === "movie_crew"
-                  ? ((entry.subCategory as PoolItem["subCategory"]) ||
-                    MOVIE_SUB_CATEGORIES[Math.floor(idx / perRole) % MOVIE_SUB_CATEGORIES.length].key)
-                  : undefined,
-              status: "pending",
-            }));
+            const items: PoolItem[] = rawItems.slice(0, exactCount).map((entry: Record<string, unknown>, idx: number) => {
+              const title = String(entry.title || "").trim();
+              const subtitle = String(entry.subtitle || "").trim();
+              const rawPv = Number(entry.pointValue);
+              const pointValue =
+                Number.isFinite(rawPv) && rawPv >= 10 && rawPv <= 100
+                  ? Math.round(rawPv)
+                  : computeDeterministicPointValue(title, subtitle);
+              return {
+                id: generateId("item"),
+                title,
+                subtitle,
+                contextTag: String(entry.contextTag || categoryPrompt || "Featured").trim(),
+                subCategory:
+                  mode === "movie_crew"
+                    ? ((entry.subCategory as PoolItem["subCategory"]) ||
+                      MOVIE_SUB_CATEGORIES[Math.floor(idx / perRole) % MOVIE_SUB_CATEGORIES.length].key)
+                    : undefined,
+                pointValue,
+                status: "pending",
+              };
+            });
             return Response.json({ items, source: "gemini" });
           } else {
             geminiError = `Gemini returned ${rawItems.length} items instead of ${exactCount}`;

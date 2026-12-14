@@ -99,12 +99,7 @@ export function ResultsView({ room, currentPlayerId, onRoomMutated }: ResultsVie
 
   const hasVoted = Boolean(me?.votedForPlayerId);
 
-  const orderedStandings = [...summary.standings].sort((a, b) => {
-    const rA = rankings.find((r) => r.playerId === a.player.id)?.rank ?? 999;
-    const rB = rankings.find((r) => r.playerId === b.player.id)?.rank ?? 999;
-    if (rA !== rB) return rA - rB;
-    return 0;
-  });
+  const orderedStandings = summary.standings;
 
   const getRankBadge = (rank: number) => {
     if (rank === 1) return { label: "🥇 #1 CHAMPION", style: "bg-amber-400 text-black" };
@@ -155,7 +150,7 @@ export function ResultsView({ room, currentPlayerId, onRoomMutated }: ResultsVie
         {orderedStandings.map((entry, idx) => {
           const p = entry.player;
           const evalData = rankings.find((r) => r.playerId === p.id);
-          const rankNum = evalData?.rank ?? idx + 1;
+          const rankNum = idx + 1;
           const badge = getRankBadge(rankNum);
           const isChampion = rankNum === 1;
 
@@ -183,21 +178,19 @@ export function ResultsView({ room, currentPlayerId, onRoomMutated }: ResultsVie
                       {room.config.mode === "keep_or_cut"
                         ? `${entry.keptItems.length} Kept · ${entry.cutItems.length} Cut`
                         : `${p.budget} pts left · Spent ${entry.totalSpent} pts`}{" "}
-                      · {entry.votes} {entry.votes === 1 ? "vote" : "votes"}
+                      · {entry.rosterPoints} item pts · {entry.votes} {entry.votes === 1 ? "vote" : "votes"}
                     </p>
                   </div>
                 </div>
 
                 <div className="text-right shrink-0">
-                  <p className="text-[10px] uppercase tracking-wider opacity-70">Total Score</p>
+                  <p className="text-[10px] uppercase tracking-wider opacity-70">Final Score</p>
                   <p className="text-2xl font-black text-[var(--accent-primary)]">
-                    {evalData ? evalData.finalScore : "—"}
+                    {entry.finalScore}
                   </p>
-                  {evalData && entry.votes > 0 && (
-                    <p className="text-[10px] opacity-70">
-                      {evalData.aiScore} + {entry.votes * 5} vote
-                    </p>
-                  )}
+                  <p className="text-[10px] opacity-70">
+                    {entry.rosterPoints} pts{entry.votes > 0 ? ` + ${entry.votes * 5} vote` : ""}
+                  </p>
                 </div>
               </div>
 
@@ -215,15 +208,14 @@ export function ResultsView({ room, currentPlayerId, onRoomMutated }: ResultsVie
                   {room.config.mode === "keep_or_cut" ? (
                     entry.keptItems.map(({ item }) => {
                       const itemEval = evalData?.itemScores?.[item.id];
+                      const pts = item.pointValue ?? 75;
                       return (
                         <div key={item.id} className="liquid-panel p-3 text-xs border border-[var(--accent-keep)]/30 space-y-1">
                           <div className="flex items-center justify-between gap-2">
                             <p className="font-extrabold text-[var(--accent-keep)] line-clamp-1">{item.title}</p>
-                            {itemEval && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 shrink-0">
-                                ★ {itemEval.rating}
-                              </span>
-                            )}
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 shrink-0">
+                              💎 {pts} pts
+                            </span>
                           </div>
                           <p className="opacity-75 line-clamp-1">{item.subtitle}</p>
                           <div className="flex items-center justify-between text-[10px] opacity-65 pt-0.5">
@@ -236,20 +228,19 @@ export function ResultsView({ room, currentPlayerId, onRoomMutated }: ResultsVie
                   ) : (
                     p.purchasedItems.map((item) => {
                       const itemEval = evalData?.itemScores?.[item.id];
+                      const pts = item.pointValue ?? 75;
                       return (
                         <div key={item.id} className="liquid-panel p-3 text-xs border border-[var(--accent-primary)]/20 space-y-1">
                           <div className="flex items-center justify-between gap-2">
                             <p className="font-extrabold line-clamp-1">{item.title}</p>
-                            {itemEval && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 shrink-0">
-                                ★ {itemEval.rating}
-                              </span>
-                            )}
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 shrink-0">
+                              💎 {pts} pts
+                            </span>
                           </div>
                           <p className="opacity-75 line-clamp-1">{item.subtitle}</p>
                           <div className="flex items-center justify-between mt-1 text-[10px] font-semibold">
                             <span className="opacity-70">{itemEval?.source || item.contextTag || "Won Card"}</span>
-                            <span className="text-[var(--accent-primary)]">{item.soldPrice} pts</span>
+                            <span className="text-[var(--accent-primary)]">Paid {item.soldPrice} pts</span>
                           </div>
                         </div>
                       );
